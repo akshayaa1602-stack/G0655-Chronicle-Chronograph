@@ -1,0 +1,527 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>G0655 - Chronicle Chronograph</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 18px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #29190f;
+    color: #f7dfad;
+    font-family: Georgia, serif;
+}
+
+.game {
+    width: 900px;
+    max-width: 100%;
+    padding: 20px;
+    text-align: center;
+    background: #684526;
+    border: 4px solid #d5ad68;
+    border-radius: 16px;
+    box-shadow: 0 0 25px #100a05;
+}
+
+h1 { color: #ffe4a6; }
+
+.subtitle { color: #e7c995; }
+
+.hud {
+    display: flex;
+    justify-content: space-around;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px;
+    margin: 15px 0;
+    background: #382315;
+    border-radius: 9px;
+}
+
+.hud span { color: #ffdf82; }
+
+.track {
+    height: 12px;
+    background: #28180e;
+    border-radius: 10px;
+    overflow: hidden;
+    margin-bottom: 15px;
+}
+
+#inkBar {
+    height: 100%;
+    width: 100%;
+    background: #d5aa57;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #ead6a8;
+    border: 4px solid #c69b55;
+    border-radius: 8px;
+}
+
+button {
+    padding: 12px 17px;
+    margin: 6px;
+    border: 2px solid #f0d28e;
+    border-radius: 8px;
+    background: #e6c47c;
+    color: #382414;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+button:hover { background: #ffe7aa; }
+
+button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+#message {
+    padding: 14px;
+    margin-top: 12px;
+    background: #392517;
+    border: 1px solid #d6b36f;
+    border-radius: 8px;
+}
+
+.help {
+    font-size: 13px;
+    color: #eed6a9;
+}
+
+@media(max-width:600px) {
+    h1 { font-size: 21px; }
+    .game { padding: 10px; }
+    button { padding: 10px; }
+}
+</style>
+</head>
+
+<body>
+
+<main class="game">
+    <h1>CHRONICLE CHRONOGRAPH</h1>
+    <p class="subtitle">The Parchment-Seal Survival Adventure</p>
+
+    <section class="hud">
+        <div>PHASE: <span id="phase">1 / 5</span></div>
+        <div>TIME: <span id="timer">40</span>s</div>
+        <div>RELAYS: <span id="relays">0 / 1</span></div>
+        <div>INK: <span id="ink">100</span>%</div>
+    </section>
+
+    <div class="track">
+        <div id="inkBar"></div>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="430"></canvas>
+
+    <h2 id="phaseName">Phase 1: First Seal</h2>
+    <p id="objective">Learn to synchronize the chronograph.</p>
+
+    <div>
+        <button id="startBtn">START GAME</button>
+        <button id="rotateBtn" disabled>ROTATE MIRROR</button>
+        <button id="syncBtn" disabled>SYNC RELAY</button>
+        <button id="restartBtn">RESTART</button>
+    </div>
+
+    <p class="help">
+        SPACE = Rotate | ENTER = Sync | R = Restart
+    </p>
+
+    <div id="message">Welcome! Press START GAME.</div>
+</main>
+
+<script>
+"use strict";
+
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+const phases = [
+    {
+        name: "First Seal",
+        time: 40,
+        targets: [90],
+        tolerance: 17,
+        speed: 75,
+        rotate: false,
+        objective: "Tutorial: Synchronize one relay with the master beat."
+    },
+    {
+        name: "Turning Mirror",
+        time: 38,
+        targets: [135],
+        tolerance: 15,
+        speed: 90,
+        rotate: true,
+        objective: "Rotate the mirror 45 degrees and synchronize the relay."
+    },
+    {
+        name: "Twin Relays",
+        time: 38,
+        targets: [90, 225],
+        tolerance: 14,
+        speed: 100,
+        rotate: true,
+        objective: "Synchronize two staggered relays."
+    },
+    {
+        name: "Split Manuscript",
+        time: 35,
+        targets: [45, 180, 270],
+        tolerance: 12,
+        speed: 115,
+        rotate: true,
+        objective: "Complete three relays across the split lanes."
+    },
+    {
+        name: "Master Chronograph",
+        time: 35,
+        targets: [90, 180, 270, 315],
+        tolerance: 10,
+        speed: 130,
+        rotate: true,
+        objective: "Final challenge: synchronize all four master relays."
+    }
+];
+
+let phaseIndex = 0;
+let angle = 0;
+let mirror = 0;
+let completed = 0;
+let timeLeft = 40;
+let ink = 100;
+let playing = false;
+let lastTime = 0;
+let animation = null;
+let transitionTimer = null;
+
+const cx = 400;
+const cy = 210;
+const radius = 125;
+
+function normal(a) {
+    return ((a % 360) + 360) % 360;
+}
+
+function difference(a, b) {
+    let d = Math.abs(normal(a) - normal(b));
+    return Math.min(d, 360 - d);
+}
+
+function phase() {
+    return phases[phaseIndex];
+}
+
+function hud() {
+    $("phase").textContent = (phaseIndex + 1) + " / 5";
+    $("timer").textContent = Math.max(0, Math.ceil(timeLeft));
+    $("relays").textContent =
+        completed + " / " + phase().targets.length;
+    $("ink").textContent = Math.max(0, Math.ceil(ink));
+    $("inkBar").style.width = Math.max(0, ink) + "%";
+    $("phaseName").textContent =
+        "Phase " + (phaseIndex + 1) + ": " + phase().name;
+    $("objective").textContent = phase().objective;
+}
+
+function text(str, x, y, size, color) {
+    ctx.fillStyle = color;
+    ctx.font = "bold " + size + "px Georgia";
+    ctx.textAlign = "center";
+    ctx.fillText(str, x, y);
+}
+
+function draw() {
+    ctx.clearRect(0, 0, 800, 430);
+
+    // Parchment background
+    ctx.fillStyle = "#ead6a8";
+    ctx.fillRect(0, 0, 800, 430);
+
+    ctx.strokeStyle = "#987044";
+    ctx.lineWidth = 5;
+    ctx.strokeRect(12, 12, 776, 406);
+
+    // Manuscript lines
+    ctx.strokeStyle = "rgba(120,80,35,.22)";
+    ctx.lineWidth = 1;
+
+    for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        ctx.moveTo(30, 60 + i * 48);
+        ctx.lineTo(770, 60 + i * 48);
+        ctx.stroke();
+    }
+
+    text("MASTER CHRONOGRAPH", cx, 38, 20, "#64401e");
+
+    // Split lane dividers
+    if (phaseIndex >= 3) {
+        ctx.setLineDash([8, 7]);
+        ctx.strokeStyle = "#a57b46";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(400, 65);
+        ctx.lineTo(400, 350);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        text("LANE A", 200, 85, 13, "#75502d");
+        text("LANE B", 600, 85, 13, "#75502d");
+    }
+
+    // Main clock dial
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#d4b77e";
+    ctx.fill();
+    ctx.strokeStyle = "#684522";
+    ctx.lineWidth = 8;
+    ctx.stroke();
+
+    // Clock marks
+    for (let i = 0; i < 12; i++) {
+        let a = i * Math.PI / 6;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 105,
+                   cy + Math.sin(a) * 105);
+        ctx.lineTo(cx + Math.cos(a) * 117,
+                   cy + Math.sin(a) * 117);
+        ctx.strokeStyle = "#684522";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+    }
+
+    // Relay targets
+    const targets = phase().targets;
+
+    targets.forEach((base, i) => {
+        let a = normal(base + mirror);
+        let r = a * Math.PI / 180;
+        let x = cx + Math.cos(r) * radius;
+        let y = cy + Math.sin(r) * radius;
+
+        ctx.beginPath();
+        ctx.arc(x, y, 12, 0, Math.PI * 2);
+        ctx.fillStyle = i < completed ? "#237447" :
+            (i === completed ? "#218c53" : "#a98b5e");
+        ctx.fill();
+        ctx.strokeStyle = "#fff0bd";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+    });
+
+    // Chronograph hand
+    let rad = angle * Math.PI / 180;
+    let hx = cx + Math.cos(rad) * 96;
+    let hy = cy + Math.sin(rad) * 96;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(hx, hy);
+    ctx.strokeStyle = "#942e20";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 11, 0, Math.PI * 2);
+    ctx.fillStyle = "#684522";
+    ctx.fill();
+
+    // Mirror panel
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(mirror * Math.PI / 180);
+    ctx.fillStyle = "rgba(53,105,119,.8)";
+    ctx.strokeStyle = "#49321e";
+    ctx.lineWidth = 4;
+    ctx.fillRect(-10, -radius - 23, 20, 46);
+    ctx.strokeRect(-10, -radius - 23, 20, 46);
+    ctx.restore();
+
+    text("MIRROR: " + mirror + "°", cx, 385, 16, "#65401f");
+
+    if (!playing) {
+        ctx.fillStyle = "rgba(40,25,15,.12)";
+        ctx.fillRect(15, 15, 770, 400);
+    }
+
+    if (ink < 40) {
+        ctx.fillStyle = "rgba(35,20,12,.15)";
+        ctx.fillRect(15, 15, 770, 400);
+    }
+}
+
+function message(str) {
+    $("message").textContent = str;
+}
+
+function controls(on) {
+    $("rotateBtn").disabled = !on || !phase().rotate;
+    $("syncBtn").disabled = !on;
+}
+
+function startGame() {
+    cancelAnimationFrame(animation);
+    clearTimeout(transitionTimer);
+
+    phaseIndex = 0;
+    beginPhase();
+}
+
+function beginPhase() {
+    cancelAnimationFrame(animation);
+
+    angle = 0;
+    mirror = 0;
+    completed = 0;
+    timeLeft = phase().time;
+    ink = 100;
+    playing = true;
+    lastTime = 0;
+
+    $("startBtn").disabled = true;
+    controls(true);
+
+    message("Chronograph started! Align the hand with the active green relay.");
+    hud();
+    draw();
+
+    animation = requestAnimationFrame(loop);
+}
+
+function rotateMirror() {
+    if (!playing || !phase().rotate) return;
+
+    mirror = normal(mirror + 45);
+
+    message("Mirror rotated by 45 degrees. Find the new target position.");
+    draw();
+}
+
+function syncRelay() {
+    if (!playing) return;
+
+    const target = phase().targets[completed];
+    if (target === undefined) return;
+
+    const adjusted = normal(target + mirror);
+
+    if (difference(angle, adjusted) <= phase().tolerance) {
+        completed++;
+
+        message("Relay synchronized! " + completed +
+            " of " + phase().targets.length + " complete.");
+
+        if (completed === phase().targets.length) {
+            winPhase();
+        }
+    } else {
+        message("Not aligned! Wait until the hand reaches the green target.");
+    }
+
+    hud();
+    draw();
+}
+
+function winPhase() {
+    playing = false;
+    controls(false);
+    cancelAnimationFrame(animation);
+
+    if (phaseIndex === 4) {
+        $("startBtn").disabled = false;
+        message("VICTORY! All five phases mastered. You saved the manuscript!");
+        draw();
+        return;
+    }
+
+    message("PHASE " + (phaseIndex + 1) +
+        " COMPLETE! Preparing the next chronograph...");
+
+    draw();
+
+    transitionTimer = setTimeout(() => {
+        phaseIndex++;
+        beginPhase();
+    }, 1400);
+}
+
+function lose() {
+    playing = false;
+    controls(false);
+    $("startBtn").disabled = false;
+    cancelAnimationFrame(animation);
+
+    message("TIME OVER! The marginalia ink has faded. Press RESTART to try again.");
+    draw();
+}
+
+function loop(timestamp) {
+    if (!playing) return;
+
+    if (!lastTime) lastTime = timestamp;
+
+    let dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+    lastTime = timestamp;
+
+    angle = normal(angle + phase().speed * dt);
+    timeLeft -= dt;
+    ink = Math.max(0, (timeLeft / phase().time) * 100);
+
+    hud();
+    draw();
+
+    if (timeLeft <= 0) {
+        lose();
+        return;
+    }
+
+    animation = requestAnimationFrame(loop);
+}
+
+$("startBtn").addEventListener("click", startGame);
+$("restartBtn").addEventListener("click", startGame);
+$("rotateBtn").addEventListener("click", rotateMirror);
+$("syncBtn").addEventListener("click", syncRelay);
+
+document.addEventListener("keydown", event => {
+    if (event.code === "Space") {
+        event.preventDefault();
+        rotateMirror();
+    }
+
+    if (event.code === "Enter") {
+        syncRelay();
+    }
+
+    if (event.key.toLowerCase() === "r") {
+        startGame();
+    }
+});
+
+controls(false);
+hud();
+draw();
+</script>
+
+</body>
+</html>
